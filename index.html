@@ -909,8 +909,7 @@
           <a href="#home" id="nav-home">ホーム</a>
           <a href="#study" id="nav-study">問題学習</a>
           <a href="#analysis" id="nav-analysis">苦手分析</a>
-          <a href="#prompt" id="nav-prompt">作問プロンプト</a>
-          <a href="#import" id="nav-import">JSON取り込み</a>
+          <a href="#prompt" id="nav-prompt">作問・JSON取り込み</a>
           <a href="#manage" id="nav-manage">登録済み問題</a>
           <a href="#backup" id="nav-backup">保管・復元</a>
           <a href="#fields" id="nav-fields">分野削除</a>
@@ -971,22 +970,13 @@
             <a href="#analysis" class="card-btn">苦手分析へ</a>
           </div>
 
-          <!-- 作問プロンプト生成 -->
+          <!-- 作問プロンプト生成・問題取り込み -->
           <div class="menu-card">
             <div>
-              <h3>作問プロンプト作成</h3>
-              <p>科目・分野・出題数・難易度などを指定し、AI（ChatGPT / Claude / Gemini等）に渡すだけで取り込み用問題JSONを直接生成できる高品質プロンプトを作成します。</p>
+              <h3>作問プロンプト・JSON取り込み</h3>
+              <p>科目・分野・出題数などを指定してAI向け作問プロンプトを作成し、生成されたJSONをそのまま貼り付け（またはファイル選択）で検査・一括登録します。</p>
             </div>
-            <a href="#prompt" class="card-btn">プロンプト作成へ</a>
-          </div>
-
-          <!-- 問題取り込み -->
-          <div class="menu-card">
-            <div>
-              <h3>問題JSONの取り込み</h3>
-              <p>作成した問題JSONファイル（schemaVersion: 1）を選択し、形式検査と既存問題との版番号比較を行って一括登録します。</p>
-            </div>
-            <a href="#import" class="card-btn">取り込み画面へ</a>
+            <a href="#prompt" class="card-btn">作問・取り込みへ</a>
           </div>
 
           <!-- 登録済み問題管理 -->
@@ -1104,15 +1094,16 @@
     </div>
 
     <!-- ========================================== -->
-    <!-- ページ 4: 作問プロンプト作成ページ (新規) -->
+    <!-- ページ 4: 作問プロンプト作成・問題取り込みページ -->
     <!-- ========================================== -->
     <div id="page-prompt" class="page" hidden>
       <div class="page-header">
-        <h2 class="page-title">電験三種 作問プロンプト作成</h2>
+        <h2 class="page-title">作問プロンプト・JSON取り込み</h2>
         <a href="#home" class="back-home-link">← ホームに戻る</a>
       </div>
 
       <section aria-labelledby="prompt-heading">
+        <h2 id="prompt-heading">電験三種 作問プロンプト作成</h2>
         <p class="muted">
           電験三種の教材作成ルールに完全準拠したプロンプトを自動生成します。<br>
           生成されたプロンプトをAI（ChatGPT、Claude、Gemini等）にそのまま貼り付けるだけで、本サイトに取り込み可能なJSON形式の問題データを出力させることができます。
@@ -1250,35 +1241,51 @@
           <div class="notice" style="margin-top: 14px;">
             <strong>【AIによる問題生成後の取り込み手順】</strong><br>
             1. 上記でコピーしたプロンプトを ChatGPT、Claude、Gemini 等の対話AIにそのまま貼り付けます。<br>
-            2. 出力されたJSON（コード枠内またはテキスト）をコピーし、<code>.json</code> ファイルとして保存します。<br>
-            3. 本サイトの「<strong>JSON取り込み</strong>」画面を開き、保存したファイルを選択して「検査する」→「確認して一括登録」を行うと、本サイトのクイズとして登録されます。
+            2. 出力されたJSON（コード枠内またはテキスト）をコピーし、下の「<strong>問題JSON取り込み</strong>」のテキスト欄に直接貼り付けるか、<code>.json</code> ファイルとして保存して選択します。<br>
+            3. 「検査する」→「確認して一括登録」を行うと、本サイトのクイズとして登録されます。
           </div>
         </div>
       </section>
-    </div>
 
-    <!-- ========================================== -->
-    <!-- ページ 5: 問題取り込みページ -->
-    <!-- ========================================== -->
-    <div id="page-import" class="page" hidden>
-      <div class="page-header">
-        <h2 class="page-title">問題JSON取り込み</h2>
-        <a href="#home" class="back-home-link">← ホームに戻る</a>
-      </div>
-
-      <section aria-labelledby="import-heading">
+      <section id="import-section" aria-labelledby="import-heading">
+        <h2 id="import-heading">問題JSON取り込み</h2>
         <p class="muted">
-          schemaVersion: 1 の問題ファイルを選んでください。<br>
-          1ファイルの容量上限は5 MiB、問題数は5,000件です。
+          schemaVersion: 1 の問題JSONをテキスト貼り付け、またはファイル選択で取り込みます。<br>
+          容量上限は5 MiB、1回の問題数は5,000件です。
         </p>
-        <div class="controls">
-          <input
-            id="file"
-            type="file"
-            accept=".json,application/json"
-            aria-label="問題JSONファイル"
-          >
-          <button id="inspect" type="button" disabled>検査する</button>
+
+        <div class="stack" style="margin-top: 12px;">
+          <div>
+            <h3>方法1：JSONテキストを直接貼り付け</h3>
+            <textarea
+              id="import-json-text"
+              class="json-editor"
+              placeholder='AIが出力したJSON（{"schemaVersion": 1, ...}）をここに直接貼り付けてください'
+              aria-label="問題JSONテキスト"
+              style="min-height: 180px;"
+            ></textarea>
+            <div class="controls" style="margin-top: 8px; margin-bottom: 0;">
+              <button id="import-text-clear-btn" type="button">貼り付け内容をクリア</button>
+            </div>
+          </div>
+
+          <hr style="border: 0; border-top: 1px solid var(--border-color); margin: 4px 0;">
+
+          <div>
+            <h3>方法2：JSONファイルを選択</h3>
+            <div class="controls" style="margin-bottom: 0;">
+              <input
+                id="file"
+                type="file"
+                accept=".json,application/json"
+                aria-label="問題JSONファイル"
+              >
+            </div>
+          </div>
+
+          <div class="controls">
+            <button id="inspect" type="button" class="primary" disabled data-locked="true">検査する</button>
+          </div>
         </div>
         <div id="import-plan"></div>
       </section>
@@ -1717,9 +1724,15 @@
     // ルーティング（ページ切り替え）
     // ==========================================
 
-    const VALID_PAGES = ["home", "study", "analysis", "prompt", "import", "manage", "backup", "fields"];
+    const VALID_PAGES = ["home", "study", "analysis", "prompt", "manage", "backup", "fields"];
 
     function navigateTo(pageId, updateHash = true) {
+      let scrollToImport = false;
+      if (pageId === "import") {
+        pageId = "prompt";
+        scrollToImport = true;
+      }
+
       if (!VALID_PAGES.includes(pageId)) {
         pageId = "home";
       }
@@ -1761,6 +1774,14 @@
         refillDeleteFields();
       } else if (pageId === "manage") {
         renderQuestions();
+      }
+
+      if (scrollToImport) {
+        const importSec = $("import-section");
+        if (importSec) {
+          importSec.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
       }
 
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3872,6 +3893,20 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
     // 7. 問題管理・編集・削除ロジック
     // ==========================================
 
+    function updateInspectButtonState() {
+      const hasFile = $("file").files.length > 0;
+      const hasText = $("import-json-text").value.trim().length > 0;
+      const enabled = hasFile || hasText;
+      $("inspect").disabled = !enabled;
+      $("inspect").dataset.locked = String(!enabled);
+    }
+
+    function stripJsonCodeFence(text) {
+      const trimmed = text.trim();
+      const fenceMatch = trimmed.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n?```$/i);
+      return fenceMatch ? fenceMatch[1].trim() : trimmed;
+    }
+
     function clearPlan() {
       importPlan = null;
       $("import-plan").replaceChildren();
@@ -3998,6 +4033,9 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
           );
 
           clearPlan();
+          $("import-json-text").value = "";
+          $("file").value = "";
+          updateInspectButtonState();
           await refreshAll();
           notifyCatalogChange();
 
@@ -4556,30 +4594,56 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
       });
 
       // 6. 問題取り込みイベント
+      $("import-json-text").addEventListener("input", () => {
+        clearPlan();
+        if ($("import-json-text").value.trim().length > 0 && $("file").files.length > 0) {
+          $("file").value = "";
+        }
+        updateInspectButtonState();
+      });
+
+      $("import-text-clear-btn").addEventListener("click", () => {
+        $("import-json-text").value = "";
+        clearPlan();
+        updateInspectButtonState();
+        message("貼り付け内容をクリアしました。");
+      });
+
       $("file").addEventListener("change", () => {
         clearPlan();
-        const hasFile = $("file").files.length > 0;
-        $("inspect").disabled = !hasFile;
-        $("inspect").dataset.locked = String(!hasFile);
-        message("ファイルを選択したら「検査する」を押してください。");
+        if ($("file").files.length > 0) {
+          $("import-json-text").value = "";
+        }
+        updateInspectButtonState();
+        if ($("file").files.length > 0) {
+          message("ファイルを選択したら「検査する」を押してください。");
+        }
       });
 
       $("inspect").addEventListener("click", () => {
         perform(async () => {
           clearPlan();
 
+          const pastedText = $("import-json-text").value.trim();
           const file = $("file").files[0];
-          requireCondition(file !== undefined, "ファイル", "JSONファイルを選択してください");
-          requireCondition(file.size <= MAX_FILE_BYTES, "ファイル", "容量上限の5 MiBを超えています");
 
-          const text = await file.text();
+          let text = "";
+          if (pastedText.length > 0) {
+            const byteSize = new Blob([pastedText]).size;
+            requireCondition(byteSize <= MAX_FILE_BYTES, "貼り付けテキスト", "容量上限の5 MiBを超えています");
+            text = stripJsonCodeFence(pastedText);
+          } else {
+            requireCondition(file !== undefined, "取り込みデータ", "JSONテキストを貼り付けるか、JSONファイルを選択してください");
+            requireCondition(file.size <= MAX_FILE_BYTES, "ファイル", "容量上限の5 MiBを超えています");
+            text = stripJsonCodeFence(await file.text());
+          }
+
           let raw;
-
           try {
             raw = JSON.parse(text);
           } catch {
             throw new Error(
-              "JSONを読み取れませんでした。コード枠や説明文を含めず、JSON本体だけを保存してください。"
+              "JSONを読み取れませんでした。説明文などを含めず、正しいJSON形式で入力・保存してください。"
             );
           }
 
