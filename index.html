@@ -1343,6 +1343,7 @@
           </label>
 
           <button id="refresh" type="button" disabled>再読み込み</button>
+          <button id="bulk-enable-btn" type="button">絞り込み結果を一括で出題可能にする</button>
         </div>
 
         <p id="counts" class="muted"></p>
@@ -1371,6 +1372,7 @@
           <input id="gdrive-url-input" type="text" placeholder="https://drive.google.com/file/d/xxxxx/view... またはファイルID" style="width: 100%; max-width: 440px;">
           <button id="gdrive-url-load-btn" type="button">共有リンクから読み込んで検査</button>
         </div>
+        <div id="gdrive-fallback-box" class="stack" hidden style="margin-top: 12px;"></div>
       </section>
 
       <!-- ローカルファイル バックアップ・復元セクション -->
@@ -2280,6 +2282,10 @@
       const mode = $("study-mode").value;
 
       const candidates = getEligibleCandidates(subjectId, format);
+      const totalInSubject = snapshot.questions.filter(q => q.subjectId === subjectId).length;
+      const inactiveInSubject = snapshot.questions.filter(
+        q => q.subjectId === subjectId && (q.reviewStatus !== "reviewed" || !q.enabled)
+      ).length;
       const required = mode === "random10" ? 10 : 100;
       const eligible = candidates.length >= required;
 
@@ -2293,7 +2299,10 @@
         startBtn.dataset.locked = "false";
       } else {
         const missing = required - candidates.length;
-        info.textContent = "出題可能な元問題：" + candidates.length + "問（" + missing + "問不足しているため開始できません）";
+        const extra = inactiveInSubject > 0
+          ? "（※登録済み " + totalInSubject + "問のうち、" + inactiveInSubject + "問が「未確認」または「無効」のため出題対象外です。「登録済み問題」画面で一括有効化できます）"
+          : "";
+        info.textContent = "出題可能な元問題：" + candidates.length + "問（" + missing + "問不足しているため開始できません）" + extra;
         info.style.color = "#991b1b";
         startBtn.disabled = true;
         startBtn.dataset.locked = "true";
@@ -3485,10 +3494,8 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
     // 4. Google Drive 共有リンク読み出しロジック
     // ==========================================
 
-    async function loadFromGDriveUrl() {
-      const urlInput = $("gdrive-url-input");
-      const val = urlInput.value.trim();
-      requireCondition(val !== "", "URL / ID", "Google Driveの共有リンクまたはファイルIDを入力してください");
+    function extractGDriveFileId(val) {
+      requireCondition(!val.includes("/folders/"), "URL", "フォルダのURLではなく、バックアップJSONファイルの共有リンクを指定してください");
 
       let fileId = val;
       const match = val.match(/\/d\/([a-zA-Z0-9_-]+)/);
@@ -3500,39 +3507,20 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
       }
 
       requireCondition(/^[a-zA-Z0-9_-]+$/.test(fileId), "ファイルID", "有効なファイルIDを抽出できませんでした");
+      return fileId;
+    }
 
-      message("Google Drive からデータを取得中...");
-
-      // 公開ダウンロード用エンドポイント
-      const downloadUrls = [
-        "https://drive.google.com/uc?export=download&id=" + fileId,
-        "https://drive.usercontent.google.com/download?id=" + fileId + "&export=download"
-      ];
-
-      let text = null;
-
-      for (const dlUrl of downloadUrls) {
-        try {
-          const res = await fetch(dlUrl);
-          if (res.ok) {
-            const candidate = await res.text();
-            if (candidate.trim().startsWith("{") || candidate.trim().startsWith("[")) {
-              text = candidate;
-              break;
-            }
-          }
-        } catch {}
+    async function fetchWithTimeout(url, timeoutMs = 12000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
       }
+    }
 
-      if (!text) {
-        const manualDlUrl = "https://drive.google.com/uc?export=download&id=" + fileId;
-        throw new Error(
-          "Google Driveから直接データを取得できませんでした。\n" +
-          "・ファイルが「リンクを知っている全員が閲覧可能」になっているか確認してください。\n" +
-          "・ブラウザーの通信制限（CORS）で直接フェッチできない場合は、以下のリンクからファイルをダウンロードし、すぐ下の「全置換復元（ファイル読み込み）」で選択してください：\n" + manualDlUrl
-        );
-      }
-
+    async function inspectBackupJsonText(text, sourceLabel) {
       let raw;
       try {
         raw = JSON.parse(text);
@@ -3546,13 +3534,119 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
       backupInspectPlan = {
         data: validData,
         currentBaseFingerprint: fullFingerprint(current),
-        source: "Google Drive 共有リンク (ID: " + fileId + ")"
+        source: sourceLabel
       };
 
       renderBackupPlan();
-      message("Google Drive共有リンクからデータを正常に取得し、検査を完了しました。内容を確認して復元を実行してください。");
+      message(sourceLabel + " からデータを正常に取得し、検査を完了しました。内容を確認して復元を実行してください。");
       const planEl = $("backup-plan");
       if (planEl) planEl.scrollIntoView({ behavior: "smooth" });
+    }
+
+    function renderGDriveFallback(fileId, sawHtmlResponse) {
+      const box = $("gdrive-fallback-box");
+      box.replaceChildren();
+      box.hidden = false;
+
+      const directDlUrl = "https://drive.usercontent.google.com/download?id=" + fileId + "&export=download&confirm=t";
+
+      const notice = element("div", undefined, "notice");
+      notice.style.marginBottom = "0";
+      const hint = sawHtmlResponse
+        ? "Google Drive からJSONではなくHTML画面が返されました。共有設定が「リンクを知っている全員が閲覧可能」になっていない可能性があります。"
+        : "ブラウザーの通信制限（CORS）等により自動取得できませんでした。";
+      notice.append(
+        element("p", hint + " 以下のいずれかの方法で復元できます：", "question-title"),
+        element("p", "1. 下のボタンからJSONファイルを直接ダウンロードし、下の「ローカルファイル バックアップ・復元」で読み込む。", "muted"),
+        element("p", "2. または、ダウンロードしたファイルの中身（JSONテキスト）を下の欄にそのまま貼り付けて「貼り付けたJSONを検査」を押す。", "muted")
+      );
+
+      const dlLink = element("a", "Google Driveからファイルを直接ダウンロード", "back-home-link");
+      dlLink.href = directDlUrl;
+      dlLink.target = "_blank";
+      dlLink.rel = "noopener noreferrer";
+      dlLink.style.display = "inline-block";
+      dlLink.style.marginTop = "6px";
+      notice.append(dlLink);
+
+      const pasteArea = element("textarea", "", "json-editor");
+      pasteArea.id = "gdrive-paste-json";
+      pasteArea.placeholder = "ここにバックアップJSONテキストを直接貼り付けることもできます...";
+      pasteArea.style.minHeight = "140px";
+
+      const pasteBtn = element("button", "貼り付けたJSONを検査", "primary");
+      pasteBtn.type = "button";
+      pasteBtn.addEventListener("click", () => {
+        perform(async () => {
+          const pasted = pasteArea.value.trim();
+          requireCondition(pasted !== "", "JSONテキスト", "バックアップJSONテキストを貼り付けてください");
+          await inspectBackupJsonText(pasted, "Google Drive（手動貼り付け / ID: " + fileId + "）");
+        });
+      });
+
+      const ctrl = element("div", undefined, "controls");
+      ctrl.style.margin = "0";
+      ctrl.append(pasteBtn);
+
+      box.append(notice, pasteArea, ctrl);
+    }
+
+    async function loadFromGDriveUrl() {
+      const urlInput = $("gdrive-url-input");
+      const val = urlInput.value.trim();
+      requireCondition(val !== "", "URL / ID", "Google Driveの共有リンクまたはファイルIDを入力してください");
+
+      const fileId = extractGDriveFileId(val);
+      const fallbackBox = $("gdrive-fallback-box");
+      if (fallbackBox) {
+        fallbackBox.hidden = true;
+        fallbackBox.replaceChildren();
+      }
+
+      message("Google Drive からデータを取得中...");
+
+      const targetDlUrl = "https://drive.usercontent.google.com/download?id=" + fileId + "&export=download&confirm=t";
+      const legacyDlUrl = "https://drive.google.com/uc?export=download&confirm=t&id=" + fileId;
+
+      // 直接取得を試みた後、CORS制限対策として公開プロキシ経由でも試みる
+      const downloadUrls = [
+        targetDlUrl,
+        legacyDlUrl,
+        "https://api.allorigins.win/raw?url=" + encodeURIComponent(targetDlUrl),
+        "https://corsproxy.io/?" + encodeURIComponent(targetDlUrl),
+        "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(legacyDlUrl)
+      ];
+
+      let text = null;
+      let sawHtmlResponse = false;
+
+      for (const dlUrl of downloadUrls) {
+        try {
+          const res = await fetchWithTimeout(dlUrl, 12000);
+          if (res.ok) {
+            const candidate = await res.text();
+            const trimmed = candidate.trim();
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+              text = candidate;
+              break;
+            }
+            if (trimmed.startsWith("<")) {
+              sawHtmlResponse = true;
+            }
+          }
+        } catch {}
+      }
+
+      if (!text) {
+        renderGDriveFallback(fileId, sawHtmlResponse);
+        throw new Error(
+          sawHtmlResponse
+            ? "Google Drive からJSONを取得できませんでした（共有設定が「リンクを知っている全員が閲覧可能」になっていない可能性があります）。下に表示された案内から手動でダウンロード・貼り付けを行えます。"
+            : "Google Drive から直接データを取得できませんでした（通信制限・CORS）。下に表示されたダウンロードリンクまたは貼り付け欄から復元を続行できます。"
+        );
+      }
+
+      await inspectBackupJsonText(text, "Google Drive 共有リンク (ID: " + fileId + ")");
     }
 
     // ==========================================
@@ -3685,11 +3779,14 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
 
       const d = backupInspectPlan.data;
       const srcText = backupInspectPlan.source ? "読み込み元：" + backupInspectPlan.source + "／" : "";
+      const eligibleCount = d.questions.filter(q => q.reviewStatus === "reviewed" && q.enabled).length;
+      const inactiveCount = d.questions.length - eligibleCount;
 
       box.append(
         element(
           "p",
           srcText + "検査成功：分野 " + d.fields.length + "件／問題 " + d.questions.length + "件"
+            + "（出題可能 " + eligibleCount + "件、未確認・無効 " + inactiveCount + "件）"
             + "／進行中学習 " + d.sessions.length + "件／回答履歴 " + d.answers.length + "件"
             + "／完了リザルト " + d.results.length + "件／設定 " + d.settings.length + "件"
         ),
@@ -3699,6 +3796,23 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
           "muted"
         )
       );
+
+      if (inactiveCount > 0) {
+        const optLabel = element("label");
+        optLabel.style.marginBottom = "10px";
+        const optCheck = element("input");
+        optCheck.type = "checkbox";
+        optCheck.id = "backup-enable-all-questions";
+        optCheck.checked = eligibleCount === 0;
+        optLabel.append(
+          optCheck,
+          element(
+            "span",
+            "「未確認・無効」の問題（" + inactiveCount + "件）を「確認済み・出題対象」として有効化して復元する（すぐに出題できるようになります）"
+          )
+        );
+        box.append(optLabel);
+      }
 
       const restoreBtn = element("button", "全データを置き換えて復元する", "danger");
       restoreBtn.type = "button";
@@ -3715,8 +3829,14 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
       const current = await readAllData();
       const currentFp = fullFingerprint(current);
 
+      const isCurrentEmpty = current.fields.length === 0
+        && current.questions.length === 0
+        && current.sessions.length === 0
+        && current.answers.length === 0
+        && current.results.length === 0;
+
       requireCondition(
-        lastExportedFingerprint !== null && lastExportedFingerprint === currentFp,
+        isCurrentEmpty || (lastExportedFingerprint !== null && lastExportedFingerprint === currentFp),
         "全置換復元",
         "安全のため、復元を実行する前に現在の全データを「バックアップ出力」または「Google Driveに保管」してください"
       );
@@ -3726,6 +3846,9 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
         "全置換復元",
         "検査後に現在のデータが変更されています。もう一度検査してください"
       );
+
+      const enableAllCheckbox = $("backup-enable-all-questions");
+      const enableAllQuestions = enableAllCheckbox ? enableAllCheckbox.checked : false;
 
       const confirmed = window.confirm(
         "【警告】全データを復元ファイルの内容で置き換えます。\n現在のデータは完全に上書き消去されます。\n\n本当に復元しますか？"
@@ -3746,7 +3869,13 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
           stores.settings.clear();
 
           restoreData.fields.forEach(item => stores.fields.put(item));
-          restoreData.questions.forEach(item => stores.questions.put(item));
+          restoreData.questions.forEach(item => {
+            if (enableAllQuestions && (item.reviewStatus !== "reviewed" || !item.enabled)) {
+              stores.questions.put({ ...item, reviewStatus: "reviewed", enabled: true });
+            } else {
+              stores.questions.put(item);
+            }
+          });
           restoreData.sessions.forEach(item => stores.sessions.put(item));
           restoreData.answers.forEach(item => stores.answers.put(item));
           restoreData.results.forEach(item => stores.results.put(item));
@@ -3754,12 +3883,30 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
         }
       );
 
+      activeSession = restoreData.sessions.length > 0 ? restoreData.sessions[0] : null;
+      selectedAnswer = null;
+
+      const lastSettings = restoreData.settings.find(s => s.key === "lastSettings");
+      if (lastSettings && lastSettings.value) {
+        const v = lastSettings.value;
+        if (v.subjectId && SUBJECTS.has(v.subjectId)) $("study-subject").value = v.subjectId;
+        if (v.format) $("study-format").value = v.format;
+        if (v.mode) $("study-mode").value = v.mode;
+      }
+
       backupInspectPlan = null;
       $("backup-plan").replaceChildren();
       $("backup-file").value = "";
+      $("backup-inspect-btn").disabled = true;
+      $("backup-inspect-btn").dataset.locked = "true";
+      if ($("gdrive-fallback-box")) {
+        $("gdrive-fallback-box").hidden = true;
+        $("gdrive-fallback-box").replaceChildren();
+      }
       lastExportedFingerprint = null;
 
       await refreshAll();
+      renderStudyArea();
       notifyCatalogChange();
       message("全データの全置換復元が完了しました。");
     }
@@ -4670,6 +4817,41 @@ Markdownのコード枠、前置き、あとがき、検査報告は付けない
           clearPlan();
           await refreshAll();
           message("最新のデータを再読み込みしました。");
+        });
+      });
+
+      $("bulk-enable-btn").addEventListener("click", () => {
+        perform(async () => {
+          const targets = filteredQuestions().filter(
+            q => q.reviewStatus !== "reviewed" || !q.enabled
+          );
+          requireCondition(
+            targets.length > 0,
+            "一括更新",
+            "現在の絞り込み結果に「未確認・要修正」または「無効」の問題はありません"
+          );
+
+          const confirmed = window.confirm(
+            "現在の絞り込み結果のうち " + targets.length + "件 を「確認済み」かつ「出題対象にする（有効）」に変更しますか？"
+          );
+          if (!confirmed) return;
+
+          const targetIds = new Set(targets.map(q => q.id));
+          const updatedCount = await dbTransaction(["questions"], "readwrite", (current, stores) => {
+            let count = 0;
+            current.questions.forEach(q => {
+              if (targetIds.has(q.id) && (q.reviewStatus !== "reviewed" || !q.enabled)) {
+                stores.questions.put({ ...q, reviewStatus: "reviewed", enabled: true });
+                count += 1;
+              }
+            });
+            return count;
+          });
+
+          clearPlan();
+          await refreshAll();
+          notifyCatalogChange();
+          message(updatedCount + "件の問題を「確認済み・出題対象（有効）」に一括更新しました。");
         });
       });
 
